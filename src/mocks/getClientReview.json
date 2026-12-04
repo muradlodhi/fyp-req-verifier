@@ -1,0 +1,114 @@
+{
+  "project_name": "Task Manager Web App",
+  "version": 1,
+  "prepared_by": "Hamza (freelancer)",
+  "status": "sent_to_client",
+  "summary": "Please review these six requirements extracted from your brief. Reply with any changes, or approve to lock this version.",
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "source_quote": "Users should be able to create a new task with a title and a due date.",
+      "chunk_id": "c003",
+      "text": "An authenticated user shall create a new task by supplying a title (1–200 chars) and a due date (today or future).",
+      "type": "functional",
+      "priority": "must",
+      "ambiguities": [],
+      "clarifying_questions": [],
+      "assumptions": ["The user is already authenticated."],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    },
+    {
+      "id": "REQ-002",
+      "source_quote": "The system should be fast when loading the task list.",
+      "chunk_id": "c004",
+      "text": "The task list screen shall load within an acceptable time for a typical user.",
+      "type": "non_functional",
+      "priority": "must",
+      "ambiguities": [],
+      "clarifying_questions": [
+        "What response time counts as 'fast'? (e.g. under 2 seconds)"
+      ],
+      "assumptions": [],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    },
+    {
+      "id": "REQ-003",
+      "source_quote": "Access to the application must be restricted to registered users only. Prospective users shall be able to register with a valid email address and a password meeting the stated complexity rules, and once registered they shall authenticate using those credentials before any task-related functionality is made available to them. Sessions shall expire after a period of inactivity so that shared devices do not retain an authenticated state indefinitely.",
+      "chunk_id": "c007",
+      "text": "The system shall require authentication before any task functionality is accessible. Unauthenticated users shall be redirected to login. Sessions shall expire after 30 minutes of inactivity.",
+      "type": "functional",
+      "priority": "must",
+      "ambiguities": [],
+      "clarifying_questions": [
+        "How long should an inactive session last before expiring?"
+      ],
+      "assumptions": ["Password complexity follows OWASP guidelines."],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    },
+    {
+      "id": "REQ-004",
+      "source_quote": "Responses to API requests should be under 2 seconds.",
+      "chunk_id": "c009",
+      "text": "95th-percentile API response time shall be under 2000ms for the standard task list endpoint under nominal load.",
+      "type": "non_functional",
+      "priority": "must",
+      "ambiguities": [],
+      "clarifying_questions": [],
+      "assumptions": ["Nominal load = 50 concurrent users."],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    },
+    {
+      "id": "REQ-005",
+      "source_quote": "It would also be nice if the app could send optional email reminders for overdue tasks.",
+      "chunk_id": "c011",
+      "text": "The system may send optional email reminders to users for tasks that are past their due date, if the user has opted in.",
+      "type": "functional",
+      "priority": "could",
+      "ambiguities": [],
+      "clarifying_questions": [],
+      "assumptions": ["This is a stretch feature, not core."],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    },
+    {
+      "id": "REQ-006",
+      "source_quote": "Team members should be able to share a task list with each other.",
+      "chunk_id": "c013",
+      "text": "A user shall share a task list with another registered user by email address, granting read or read-write access.",
+      "type": "functional",
+      "priority": "should",
+      "ambiguities": [],
+      "clarifying_questions": [],
+      "assumptions": ["Sharing is per-list, not per-task."],
+      "verification_method": "manual",
+      "status": "clear",
+      "version": 1
+    }
+  ],
+  "questions": [
+    {
+      "req_id": "REQ-002",
+      "question_index": 0,
+      "question": "What response time counts as 'fast'? (e.g. under 2 seconds)"
+    },
+    {
+      "req_id": "REQ-003",
+      "question_index": 0,
+      "question": "How long should an inactive session last before expiring?"
+    }
+  ],
+  "assumptions": [
+    "Users have modern browsers (Chrome, Firefox, Edge).",
+    "Authentication uses email + password."
+  ],
+  "changed_req_ids": ["REQ-002"]
+}

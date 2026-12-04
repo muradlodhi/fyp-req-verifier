@@ -1,0 +1,32 @@
+{
+  "invalid_file": {
+    "error": {
+      "code": "invalid_file",
+      "message": "That file type isn't supported. Upload a PDF or DOCX."
+    }
+  },
+  "invalid_token": {
+    "error": {
+      "code": "invalid_token",
+      "message": "This link is invalid or has expired. Ask the freelancer for a new one."
+    }
+  },
+  "wrong_status": {
+    "error": {
+      "code": "wrong_status",
+      "message": "This action isn't available right now — the project has moved on. Refresh to see the latest state."
+    }
+  },
+  "llm_failed": {
+    "error": {
+      "code": "llm_failed",
+      "message": "The AI couldn't process this. Try again, or re-upload the file."
+    }
+  },
+  "failed_audit": {
+    "error": {
+      "code": "failed_audit",
+      "message": "The audit could not complete. The uploaded code may be malformed or unsupported."
+    }
+  }
+}

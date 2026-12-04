@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "token": "tok_demo_a1b2c3",
+  "client_url": "http://localhost:5173/review/tok_demo_a1b2c3",
+  "status": "sent_to_client"
+}

@@ -1,0 +1,56 @@
+{
+  "doc_id": "doc_demo_001",
+  "filename": "task_manager_brief.pdf",
+  "source_type": "client_brief",
+  "uploaded_by": "hamza",
+  "sha256": "9f2c1a3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a",
+  "uploaded_at": "2026-12-04T10:22:00Z",
+  "page_count": 4,
+  "raw_text": "1. Introduction\nThe client wants a web-based task manager. Users should be able to create tasks, set due dates, and share lists with team members. The system should be fast when loading the task list. Access must be restricted to registered users only. It would also be nice if the app could send optional email reminders for overdue tasks.\n\n2. Features\n- Task creation with title and due date\n- Task sharing with team members\n- Optional email reminders",
+  "chunks": [
+    {
+      "chunk_id": "c001",
+      "text": "1. Introduction",
+      "start_char": 0,
+      "end_char": 14,
+      "page": 1,
+      "section_heading": "1. Introduction",
+      "kind": "heading"
+    },
+    {
+      "chunk_id": "c002",
+      "text": "The client wants a web-based task manager. Users should be able to create tasks, set due dates, and share lists with team members. The system should be fast when loading the task list. Access must be restricted to registered users only. It would also be nice if the app could send optional email reminders for overdue tasks.",
+      "start_char": 15,
+      "end_char": 356,
+      "page": 1,
+      "section_heading": "1. Introduction",
+      "kind": "paragraph"
+    },
+    {
+      "chunk_id": "c003",
+      "text": "2. Features",
+      "start_char": 358,
+      "end_char": 369,
+      "page": 2,
+      "section_heading": "2. Features",
+      "kind": "heading"
+    },
+    {
+      "chunk_id": "c004",
+      "text": "- Task creation with title and due date\n- Task sharing with team members\n- Optional email reminders",
+      "start_char": 370,
+      "end_char": 460,
+      "page": 2,
+      "section_heading": "2. Features",
+      "kind": "list"
+    }
+  ],
+  "detected": {
+    "has_glossary": false,
+    "has_vision_section": true,
+    "has_use_cases": false,
+    "has_tables": false,
+    "headings": ["1. Introduction", "2. Features"]
+  },
+  "warnings": []
+}

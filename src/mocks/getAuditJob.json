@@ -1,0 +1,84 @@
+{
+  "job_id": "job_demo_001",
+  "status": "done",
+  "compatibility": {
+    "supported": true,
+    "project_type": "python_fastapi",
+    "message": "FastAPI project detected. Requirements were checked against routes and tests."
+  },
+  "results": [
+    {
+      "req_id": "REQ-001",
+      "verdict": "satisfied",
+      "evidence": [
+        {
+          "file": "app/routes/tasks.py",
+          "lines": "42-58",
+          "snippet": "@router.post('/tasks')\ndef create_task(payload: TaskCreate):\n    ..."
+        },
+        {
+          "file": "tests/test_tasks.py",
+          "lines": "10-25",
+          "snippet": "def test_create_task_requires_title(): ..."
+        }
+      ],
+      "reasoning": "POST /tasks accepts title and due_date and rejects empty titles. Tests cover both paths.",
+      "test_result": "3 passed, 0 failed"
+    },
+    {
+      "req_id": "REQ-002",
+      "verdict": "cannot_verify",
+      "evidence": [],
+      "reasoning": "The requirement was still ambiguous when the audit ran (clarifying question was not answered). No measurable threshold to check against.",
+      "test_result": "not run"
+    },
+    {
+      "req_id": "REQ-003",
+      "verdict": "not_satisfied",
+      "evidence": [
+        {
+          "file": "app/main.py",
+          "lines": "1-15",
+          "snippet": "app = FastAPI()\napp.include_router(tasks.router)  # no auth"
+        }
+      ],
+      "reasoning": "No authentication middleware, login endpoint, or session-expiry logic found in the uploaded code.",
+      "test_result": "no tests found for this requirement"
+    },
+    {
+      "req_id": "REQ-004",
+      "verdict": "needs_human_review",
+      "evidence": [
+        {
+          "file": "app/routes/tasks.py",
+          "lines": "60-75",
+          "snippet": "@router.get('/tasks')\ndef list_tasks(): ..."
+        }
+      ],
+      "reasoning": "Endpoint exists, but the uploaded code contains no timing instrumentation or load-test output. A human must benchmark it.",
+      "test_result": "no load test present"
+    },
+    {
+      "req_id": "REQ-006",
+      "verdict": "satisfied",
+      "evidence": [
+        {
+          "file": "app/routes/tasks.py",
+          "lines": "80-102",
+          "snippet": "@router.post('/tasks/{id}/share')\ndef share_task(id, payload: SharePayload): ..."
+        },
+        {
+          "file": "tests/test_sharing.py",
+          "lines": "1-40",
+          "snippet": "def test_share_grants_read_access(): ..."
+        }
+      ],
+      "reasoning": "Sharing endpoint accepts target email and access level (read / read_write). Tests cover access checks.",
+      "test_result": "4 passed, 0 failed"
+    }
+  ],
+  "unrequested_features": [
+    "GET /admin/metrics (not in the approved requirements)",
+    "DELETE /tasks/{id}/hard (not in the approved requirements)"
+  ]
+}

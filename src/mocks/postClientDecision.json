@@ -1,0 +1,9 @@
+{
+  "status": "approved_locked",
+  "approval_record": {
+    "version": 1,
+    "requirements_hash": "sha256:9f2c1a3e5b7d9f0a",
+    "approved_at": "2026-12-04T11:05:00Z",
+    "approver_email": "client@example.com"
+  }
+}
