@@ -1,19 +1,38 @@
-# dependencies
-node_modules/
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# build output
+# Node / Frontend
+node_modules/
 dist/
 dist-ssr/
 
-# env files — DO NOT commit secrets or local config
-.env.local
-.env.*.local
+# Env files — DO NOT commit secrets or local config
+.env
+.env.*
+!.env.example
 
-# logs
+# Uploaded files & SQLite databases
+uploads/
+ai-service/uploads/
+ai-service/data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# Logs
 *.log
 npm-debug.log*
 
-# editor
+# Editor
 .vscode/
 .idea/
 *.swp
@@ -21,3 +40,6 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
+
+# Local-only test fixtures (real documents, may contain personal data) - never commit
+ai-service/tests/fixtures_local/

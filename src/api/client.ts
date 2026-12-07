@@ -75,7 +75,17 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
       "VITE_API_BASE_URL is not set and VITE_USE_MOCKS is not 'true'.",
     );
   }
-  const res = await fetch(`${API_BASE_URL}${path}`, init);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${path}`, init);
+  } catch {
+    // fetch only throws when no response arrived: server down, wrong URL or CORS.
+    throw new ApiError(
+      "network_error",
+      0,
+      `Cannot reach the backend at ${API_BASE_URL}. Check that the AI service is running.`,
+    );
+  }
   if (!res.ok) {
     let body: ApiErrorBody | null = null;
     try {
@@ -87,32 +97,6 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error.code ?? "unknown_error",
       res.status,
       body?.error.message ?? "Something went wrong. Please try again.",
-    );
-  }
-  return (await res.json()) as T;
-}
-
-// /intake uses FastAPI's default { detail: { code, message } } shape.
-async function httpIntake<T>(path: string, init: RequestInit): Promise<T> {
-  if (!API_BASE_URL) {
-    throw new ApiError(
-      "config_missing",
-      0,
-      "VITE_API_BASE_URL is not set and VITE_USE_MOCKS is not 'true'.",
-    );
-  }
-  const res = await fetch(`${API_BASE_URL}${path}`, init);
-  if (!res.ok) {
-    let detail: { detail?: { code?: string; message?: string } } | null = null;
-    try {
-      detail = await res.json();
-    } catch {
-      // ignore
-    }
-    throw new ApiError(
-      detail?.detail?.code ?? "unknown_error",
-      res.status,
-      detail?.detail?.message ?? "Something went wrong. Please try again.",
     );
   }
   return (await res.json()) as T;
@@ -161,7 +145,7 @@ export function intake(
   fd.append("file", file);
   fd.append("source_type", source_type);
   fd.append("uploaded_by", uploaded_by);
-  return httpIntake<IntakeResponse>("/intake", { method: "POST", body: fd });
+  return http<IntakeResponse>("/intake", { method: "POST", body: fd });
 }
 
 export function createProject(

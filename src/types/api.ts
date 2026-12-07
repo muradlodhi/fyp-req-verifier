@@ -16,7 +16,8 @@ export type ProjectStatus =
   | "sent_to_client"
   | "changes_requested"
   | "approved_locked"
-  | "superseded";
+  | "superseded"
+  | "failed";
 
 export type AuditVerdict =
   | "satisfied"
@@ -32,6 +33,7 @@ export interface Requirement {
   id: string;
   source_quote: string;
   chunk_id: string;
+  source_ref?: string | null; // the document's own ID, e.g. "FR6"
   text: string;
   type: RequirementType;
   priority: RequirementPriority;
@@ -44,6 +46,9 @@ export interface Requirement {
 }
 
 // ---- Schema 2 ----
+export type SectionRole = "front_matter" | "toc" | "body" | "appendix" | "unknown";
+export type DocumentStyle = "structured_srs" | "user_stories" | "informal_brief" | "unknown";
+
 export interface Chunk {
   chunk_id: string;
   text: string;
@@ -52,6 +57,12 @@ export interface Chunk {
   page?: number | null;
   section_heading?: string | null;
   kind: ChunkKind;
+  // Added in intake v2 (always sent by the backend; optional here for old mocks)
+  section_path?: string[];
+  section_role?: SectionRole;
+  requirement_refs?: string[];
+  defines_ref?: string | null;
+  contains_pii?: boolean;
 }
 
 export interface Detected {
@@ -60,6 +71,33 @@ export interface Detected {
   has_use_cases: boolean;
   has_tables: boolean;
   headings: string[];
+  // Added in intake v2
+  has_requirement_ids?: boolean;
+  id_scheme?: string[];
+  document_style?: DocumentStyle;
+}
+
+export interface RemovedLine {
+  text: string;
+  count: number;
+  reason: string; // repeated_header_footer | page_number | unreadable_characters | hidden_text | personal_data
+}
+
+export interface PageStat {
+  page: number;
+  chars_raw: number;
+  chars_final: number;
+}
+
+export interface ExtractionReport {
+  pages_total: number;
+  pages_with_text: number;
+  chars_raw: number;
+  chars_final: number;
+  retention_ratio: number;
+  removed_lines: RemovedLine[];
+  per_page: PageStat[];
+  suspect: boolean;
 }
 
 export interface NormalizedDoc {
@@ -74,6 +112,7 @@ export interface NormalizedDoc {
   chunks: Chunk[];
   detected: Detected;
   warnings: string[];
+  extraction_report?: ExtractionReport | null; // added in intake v2
 }
 
 // Convenience alias — POST /intake returns exactly this.
@@ -91,6 +130,12 @@ export interface CreateProjectResponse {
   status: "processing";
 }
 
+export interface ProjectProgress {
+  stage: "extracting" | "rechecking" | "summarizing";
+  done: number;
+  total: number;
+}
+
 export interface ProjectDetail {
   project_id: string;
   name: string;
@@ -100,15 +145,19 @@ export interface ProjectDetail {
   uploaded_by: string;
   created_at: string;
   warnings: string[];
+  progress?: ProjectProgress | null; // only while status is "processing"
 }
 
-export interface ProjectRequirementsResponse {
-  project_id: string;
-  version: number;
-  status: ProjectStatus;
+export interface RequirementList {
   summary: string;
   requirements: Requirement[];
   assumptions: string[];
+}
+
+export interface ProjectRequirementsResponse extends RequirementList {
+  project_id: string;
+  version: number;
+  status: ProjectStatus;
 }
 
 export interface ReviewEdit {
@@ -151,13 +200,24 @@ export interface ClientQuestion {
   question: string;
 }
 
+export interface ClientRequirement {
+  id: string;
+  source_quote: string;
+  text: string;
+  type: RequirementType;
+  priority: RequirementPriority;
+  clarifying_questions: string[];
+  assumptions: string[];
+  version: number;
+}
+
 export interface ClientReviewResponse {
   project_name: string;
   version: number;
   prepared_by: string;
   status: ProjectStatus;
   summary: string;
-  requirements: Requirement[];
+  requirements: ClientRequirement[];
   questions: ClientQuestion[];
   assumptions: string[];
   changed_req_ids: string[];
@@ -182,6 +242,7 @@ export interface ApprovalRecord {
   version: number;
   requirements_hash: string;
   approved_at: string;
+  approver_name: string;
   approver_email: string;
 }
 
