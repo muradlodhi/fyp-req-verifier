@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { intake, ApiError } from "../api/client";
+import { createProject, intake, ApiError } from "../api/client";
 import type { IntakeResponse, SourceType } from "../types/api";
+
+const PREVIEW_CHUNKS = 10;
+const PREVIEW_TEXT = 600; // long enough to show a whole FR/QR block
 
 export default function UploadBrief() {
   const navigate = useNavigate();
@@ -11,6 +14,23 @@ export default function UploadBrief() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<IntakeResponse | null>(null);
+
+  // Create the real project from the same file: Intake runs again on the
+  // server and the Summarizer starts in the background.
+  async function onContinue() {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const project = await createProject(file, sourceType, uploadedBy);
+      navigate(`/projects/${project.project_id}`);
+    } catch (err) {
+      if (err instanceof ApiError) setError(err.message);
+      else setError("Could not create the project. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -29,69 +49,95 @@ export default function UploadBrief() {
     }
   }
 
+  // Show what the Summarizer will mostly work from: skip the cover page,
+  // the table of contents and bare headings (headings are listed above).
+  const contentChunks = (result?.chunks ?? []).filter(
+    (c) => c.kind !== "heading" && c.section_role !== "front_matter" && c.section_role !== "toc"
+  );
+  // When the document defines requirement IDs (FR6, QR1 ...), list those blocks.
+  const requirementChunks = contentChunks.filter((c) => c.defines_ref);
+  const shownChunks = requirementChunks.length > 0 ? requirementChunks : contentChunks;
+  const shownLabel = requirementChunks.length > 0 ? "Requirement chunks" : "Content chunks";
+  const skippedChunks = (result?.chunks.length ?? 0) - contentChunks.length;
+
   return (
-    <main style={{ maxWidth: 720, margin: "40px auto", padding: 16 }}>
-      <h1>Upload client brief</h1>
+    <main>
+      <section className="card">
+        <h1 className="page-title">Upload client brief</h1>
+        <p className="page-subtitle">
+          Extract clean, chunked document text with verified source offsets before generating requirements.
+        </p>
 
-      <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
-        <label>
-          <span>File (PDF, DOCX, TXT, MD)</span>
-          <input
-            type="file"
-            accept=".pdf,.docx,.txt,.md"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            disabled={busy}
-          />
-        </label>
+        <form onSubmit={onSubmit} className="form-grid">
+          <label className="field">
+            <span className="field-label">Document file</span>
+            <div className="dropzone">
+              <input
+                type="file"
+                accept=".pdf,.docx,.txt,.md"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                disabled={busy}
+              />
+              <span className="dropzone-hint">
+                Supported formats: PDF, DOCX, TXT, MD (max 10 MB)
+              </span>
+            </div>
+          </label>
 
-        <label>
-          <span>Source type</span>
-          <select
-            value={sourceType}
-            onChange={(e) => setSourceType(e.target.value as SourceType)}
-            disabled={busy}
-          >
-            <option value="client_brief">client_brief</option>
-            <option value="freelancer_srs">freelancer_srs</option>
-          </select>
-        </label>
+          <label className="field">
+            <span className="field-label">Source type</span>
+            <select
+              className="select-input"
+              value={sourceType}
+              onChange={(e) => setSourceType(e.target.value as SourceType)}
+              disabled={busy}
+            >
+              <option value="client_brief">Client brief (client_brief)</option>
+              <option value="freelancer_srs">Freelancer SRS (freelancer_srs)</option>
+            </select>
+          </label>
 
-        <button type="submit" disabled={!file || busy}>
-          {busy ? "Processing…" : "Upload & extract"}
-        </button>
-      </form>
+          <div>
+            <button type="submit" className="btn btn-primary" disabled={!file || busy}>
+              {busy ? "Processing…" : "Upload & extract"}
+            </button>
+          </div>
+        </form>
 
-      {error && <p style={{ color: "#b00020", marginTop: 16 }}>{error}</p>}
+        {error && (
+          <div role="alert" className="alert alert-error">
+            <strong>Upload failed:</strong> {error}
+          </div>
+        )}
+      </section>
 
       {result && (
-        <section style={{ marginTop: 24 }}>
-          <h2>Extraction result</h2>
-          <ul>
-            <li>
-              <strong>File:</strong> {result.filename}
-            </li>
-            <li>
-              <strong>Pages:</strong> {result.page_count ?? "n/a"}
-            </li>
-            <li>
-              <strong>Chunks:</strong> {result.chunks.length}
-            </li>
-            <li>
-              <strong>SHA-256:</strong> {result.sha256.slice(0, 16)}…
-            </li>
-          </ul>
+        <section className="card">
+          <h2 className="section-title">Extraction result</h2>
+
+          <div className="stat-grid">
+            <div className="stat-box">
+              <div className="stat-label">File</div>
+              <div className="stat-value">{result.filename}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Pages</div>
+              <div className="stat-value">{result.page_count ?? "n/a"}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">Chunks</div>
+              <div className="stat-value">{result.chunks.length}</div>
+            </div>
+            <div className="stat-box">
+              <div className="stat-label">SHA-256</div>
+              <div className="stat-value">
+                <code>{result.sha256.slice(0, 16)}…</code>
+              </div>
+            </div>
+          </div>
 
           {result.warnings.length > 0 && (
-            <div
-              role="alert"
-              style={{
-                padding: 12,
-                border: "1px solid #f0b400",
-                background: "#fff8e1",
-                borderRadius: 4,
-                marginTop: 12,
-              }}
-            >
+            <div role="alert" className="alert alert-warning">
               <strong>Warnings</strong>
               <ul>
                 {result.warnings.map((w, i) => (
@@ -103,35 +149,63 @@ export default function UploadBrief() {
 
           {result.detected.headings.length > 0 && (
             <>
-              <h3>Headings found</h3>
-              <ul>
+              <h3 className="subsection-title">Headings found</h3>
+              <div className="tag-row">
                 {result.detected.headings.map((h, i) => (
-                  <li key={i}>{h}</li>
+                  <span key={i} className="badge badge-neutral">
+                    {h}
+                  </span>
                 ))}
-              </ul>
+              </div>
             </>
           )}
 
-          <h3>Chunks (first 5)</h3>
-          <ol>
-            {result.chunks.slice(0, 5).map((c) => (
-              <li key={c.chunk_id} style={{ marginBottom: 8 }}>
-                <code>{c.chunk_id}</code> · <em>{c.kind}</em>
-                {c.page != null && <> · page {c.page}</>}
-                {c.section_heading && <> · § {c.section_heading}</>}
-                <div style={{ color: "#555", fontStyle: "italic" }}>
-                  {c.text.length > 200 ? c.text.slice(0, 200) + "…" : c.text}
+          <h3 className="subsection-title">
+            {shownLabel}{" "}
+            {shownChunks.length > PREVIEW_CHUNKS
+              ? `(first ${PREVIEW_CHUNKS} of ${shownChunks.length})`
+              : `(${shownChunks.length})`}
+          </h3>
+          <p className="muted">
+            {result.chunks.length} chunks in total.
+            {skippedChunks > 0 && ` ${skippedChunks} cover, table-of-contents and heading chunks are hidden here.`}
+          </p>
+          <ol className="chunk-list">
+            {shownChunks.slice(0, PREVIEW_CHUNKS).map((c) => (
+              <li key={c.chunk_id} className="chunk-item">
+                <div className="chunk-meta">
+                  <span className="chunk-id">{c.chunk_id}</span>
+                  <span className="badge">{c.kind}</span>
+                  {c.defines_ref && <span className="badge badge-neutral">{c.defines_ref}</span>}
+                  {c.section_role && c.section_role !== "body" && (
+                    <span className="badge badge-neutral">{c.section_role}</span>
+                  )}
+                  {c.page != null && <span>page {c.page}</span>}
+                  {c.section_heading && <span>§ {c.section_heading}</span>}
+                  {c.requirement_refs && c.requirement_refs.length > 0 && (
+                    <span>refs {c.requirement_refs.join(", ")}</span>
+                  )}
+                  {c.contains_pii && (
+                    <span
+                      className="badge badge-warning"
+                      title="Personal data (ID number, email or phone) was replaced with a placeholder"
+                    >
+                      personal data hidden
+                    </span>
+                  )}
+                </div>
+                <div className="chunk-text">
+                  {c.text.length > PREVIEW_TEXT ? c.text.slice(0, PREVIEW_TEXT) + "…" : c.text}
                 </div>
               </li>
             ))}
           </ol>
 
-          <button
-            onClick={() => navigate("/projects/proj_demo_001")}
-            style={{ marginTop: 16 }}
-          >
-            Continue to requirements review →
-          </button>
+          <div className="actions-row">
+            <button className="btn btn-primary" onClick={onContinue} disabled={busy || !file}>
+              {busy ? "Creating project…" : "Extract requirements →"}
+            </button>
+          </div>
         </section>
       )}
     </main>

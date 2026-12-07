@@ -5,44 +5,72 @@
   "uploaded_by": "hamza",
   "sha256": "9f2c1a3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a1c3e5b7d9f0a",
   "uploaded_at": "2026-12-04T10:22:00Z",
-  "page_count": 4,
+  "page_count": 2,
   "raw_text": "1. Introduction\nThe client wants a web-based task manager. Users should be able to create tasks, set due dates, and share lists with team members. The system should be fast when loading the task list. Access must be restricted to registered users only. It would also be nice if the app could send optional email reminders for overdue tasks.\n\n2. Features\n- Task creation with title and due date\n- Task sharing with team members\n- Optional email reminders",
   "chunks": [
     {
       "chunk_id": "c001",
       "text": "1. Introduction",
       "start_char": 0,
-      "end_char": 14,
+      "end_char": 15,
       "page": 1,
       "section_heading": "1. Introduction",
-      "kind": "heading"
+      "kind": "heading",
+      "section_path": [
+        "1. Introduction"
+      ],
+      "section_role": "body",
+      "requirement_refs": [],
+      "defines_ref": null,
+      "contains_pii": false
     },
     {
       "chunk_id": "c002",
       "text": "The client wants a web-based task manager. Users should be able to create tasks, set due dates, and share lists with team members. The system should be fast when loading the task list. Access must be restricted to registered users only. It would also be nice if the app could send optional email reminders for overdue tasks.",
-      "start_char": 15,
-      "end_char": 356,
+      "start_char": 16,
+      "end_char": 340,
       "page": 1,
       "section_heading": "1. Introduction",
-      "kind": "paragraph"
+      "kind": "paragraph",
+      "section_path": [
+        "1. Introduction"
+      ],
+      "section_role": "body",
+      "requirement_refs": [],
+      "defines_ref": null,
+      "contains_pii": false
     },
     {
       "chunk_id": "c003",
       "text": "2. Features",
-      "start_char": 358,
-      "end_char": 369,
+      "start_char": 342,
+      "end_char": 353,
       "page": 2,
       "section_heading": "2. Features",
-      "kind": "heading"
+      "kind": "heading",
+      "section_path": [
+        "2. Features"
+      ],
+      "section_role": "body",
+      "requirement_refs": [],
+      "defines_ref": null,
+      "contains_pii": false
     },
     {
       "chunk_id": "c004",
       "text": "- Task creation with title and due date\n- Task sharing with team members\n- Optional email reminders",
-      "start_char": 370,
-      "end_char": 460,
+      "start_char": 354,
+      "end_char": 453,
       "page": 2,
       "section_heading": "2. Features",
-      "kind": "list"
+      "kind": "list",
+      "section_path": [
+        "2. Features"
+      ],
+      "section_role": "body",
+      "requirement_refs": [],
+      "defines_ref": null,
+      "contains_pii": false
     }
   ],
   "detected": {
@@ -50,7 +78,34 @@
     "has_vision_section": true,
     "has_use_cases": false,
     "has_tables": false,
-    "headings": ["1. Introduction", "2. Features"]
+    "headings": [
+      "1. Introduction",
+      "2. Features"
+    ],
+    "has_requirement_ids": false,
+    "id_scheme": [],
+    "document_style": "informal_brief"
   },
-  "warnings": []
+  "warnings": [],
+  "extraction_report": {
+    "pages_total": 2,
+    "pages_with_text": 2,
+    "chars_raw": 374,
+    "chars_final": 374,
+    "retention_ratio": 1.0,
+    "removed_lines": [],
+    "per_page": [
+      {
+        "page": 1,
+        "chars_raw": 282,
+        "chars_final": 282
+      },
+      {
+        "page": 2,
+        "chars_raw": 92,
+        "chars_final": 92
+      }
+    ],
+    "suspect": false
+  }
 }
