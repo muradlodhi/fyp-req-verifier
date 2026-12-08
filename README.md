@@ -75,6 +75,31 @@ npm run dev
 
 Open `http://localhost:5173/`.
 
+#### Mock scenarios
+
+In mock mode, `VITE_MOCK_SCENARIO` picks the stub data (default `small`):
+
+| Value | What you get |
+|---|---|
+| `small` | The original 6-requirement task manager stubs. |
+| `large` | 56 requirements for a restaurant finder app (`src/mocks/large/`); the client view has 8 open questions. |
+| `v2` | Large data; the client view is version 2 with 4 changed requirements. |
+| `invalid_token` | The client review link is rejected (`invalid_token`). |
+| `approved` | The client review is already approved and locked. |
+| `wrong_status` | The client decision is rejected with `wrong_status`; the page then reloads as approved. |
+| `network_error` | Client review loads in the first 1.5 s after page load fail as a network error; Retry succeeds. |
+
+```powershell
+$env:VITE_USE_MOCKS = "true"
+$env:VITE_MOCK_SCENARIO = "large"
+npm run dev
+```
+
+Then open `http://localhost:5173/projects/proj_demo_large/review` (freelancer) or
+`http://localhost:5173/review/any-token` (client). In mock mode the project ID and token are ignored.
+
+`src/mocks/large/` holds invented data only; it is not copied from any real document.
+
 ### Against the Real Backend
 
 Start the AI service on `http://127.0.0.1:8000` (see above), then in another terminal from the repo root:

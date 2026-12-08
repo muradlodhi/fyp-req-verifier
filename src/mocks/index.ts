@@ -22,6 +22,9 @@ import postAuditJson from "./postAudit.json";
 import getAuditJobJson from "./getAuditJob.json";
 import getIntakeJson from "./getIntake.json";
 import errorsJson from "./errors.json";
+import largeRequirementsJson from "./large/requirements.large.json";
+import largeReviewJson from "./large/review.large.json";
+import largeReviewV2Json from "./large/review.v2.large.json";
 
 export const createProjectMock = createProjectJson as CreateProjectResponse;
 export const getProjectMock = getProjectJson as ProjectDetail;
@@ -48,3 +51,57 @@ export const errorStubs: Record<
   ErrorCode,
   { error: { code: string; message: string } }
 > = errorsJson;
+// ---- Mock scenarios (VITE_MOCK_SCENARIO) ----
+
+export const MOCK_SCENARIOS = [
+  "small",
+  "large",
+  "v2",
+  "invalid_token",
+  "approved",
+  "wrong_status",
+  "network_error",
+] as const;
+export type MockScenario = (typeof MOCK_SCENARIOS)[number];
+
+function readScenario(raw: string | undefined): MockScenario {
+  const found = MOCK_SCENARIOS.find((s) => s === raw);
+  return found ?? "small";
+}
+
+export const mockScenario: MockScenario = readScenario(
+  import.meta.env.VITE_MOCK_SCENARIO,
+);
+
+const largeRequirementsMock =
+  largeRequirementsJson as ProjectRequirementsResponse;
+const largeReviewMock = largeReviewJson as ClientReviewResponse;
+const largeReviewV2Mock = largeReviewV2Json as ClientReviewResponse;
+
+/** "small" keeps the original stubs; every other scenario uses the large data. */
+export function scenarioProjectMock(): ProjectDetail {
+  if (mockScenario === "small") return getProjectMock;
+  return {
+    ...getProjectMock,
+    project_id: largeRequirementsMock.project_id,
+    name: "Restaurant finder app",
+    current_version: largeRequirementsMock.version,
+  };
+}
+
+export function scenarioRequirementsMock(): ProjectRequirementsResponse {
+  return mockScenario === "small" ? getRequirementsMock : largeRequirementsMock;
+}
+
+export function scenarioClientReviewMock(): ClientReviewResponse {
+  switch (mockScenario) {
+    case "small":
+      return getClientReviewMock;
+    case "v2":
+      return largeReviewV2Mock;
+    case "approved":
+      return { ...largeReviewMock, status: "approved_locked" };
+    default:
+      return largeReviewMock;
+  }
+}

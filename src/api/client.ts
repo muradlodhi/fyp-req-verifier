@@ -19,14 +19,14 @@ import {
   createProjectMock,
   errorStubs,
   getAuditJobMock,
-  getClientReviewMock,
   getIntakeMock,
-  getProjectMock,
-  getRequirementsMock,
+  mockScenario,
   postAuditMock,
-  postClientDecisionMock,
   postReviewMock,
   postSendMock,
+  scenarioClientReviewMock,
+  scenarioProjectMock,
+  scenarioRequirementsMock,
 } from "../mocks";
 
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === "true";
@@ -65,6 +65,21 @@ function mockDelay<T>(data: T, delayMs = 400): Promise<T> {
     }, delayMs);
   });
 }
+
+function mockReject<T>(error: ApiError, delayMs = 400): Promise<T> {
+  return new Promise((_resolve, reject) => {
+    setTimeout(() => reject(error), delayMs);
+  });
+}
+
+function mockScenarioError(code: ErrorCode, status: number): ApiError {
+  const stub = errorStubs[code];
+  return new ApiError(stub.error.code, status, stub.error.message);
+}
+
+// Scenario state for the client review mocks (kept in memory, reset on page reload).
+const __mockStartedAt = Date.now();
+let __mockDecisionMade = false;
 
 // ---- Real HTTP helpers ----
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -165,14 +180,14 @@ export function createProject(
 }
 
 export function getProject(projectId: string): Promise<ProjectDetail> {
-  if (USE_MOCKS) return mockDelay(getProjectMock);
+  if (USE_MOCKS) return mockDelay(scenarioProjectMock());
   return http<ProjectDetail>(`/projects/${projectId}`);
 }
 
 export function getRequirements(
   projectId: string,
 ): Promise<ProjectRequirementsResponse> {
-  if (USE_MOCKS) return mockDelay(getRequirementsMock);
+  if (USE_MOCKS) return mockDelay(scenarioRequirementsMock());
   return http<ProjectRequirementsResponse>(
     `/projects/${projectId}/requirements`,
   );
@@ -200,19 +215,67 @@ export function sendToClient(projectId: string): Promise<SendResponse> {
 export function getClientReview(
   token: string,
 ): Promise<ClientReviewResponse> {
-  if (USE_MOCKS) return mockDelay(getClientReviewMock);
-  return http<ClientReviewResponse>(`/review/${token}`);
+  if (USE_MOCKS) {
+    if (mockScenario === "invalid_token") {
+      return mockReject(mockScenarioError("invalid_token", 404));
+    }
+    // network_error: loads in the first 1.5 s after page load fail (this covers React
+    // StrictMode's double effect in dev); pressing Retry after that succeeds.
+    if (mockScenario === "network_error" && Date.now() - __mockStartedAt < 1500) {
+      return mockReject(
+        new ApiError("network_error", 0, "Cannot reach the server."),
+      );
+    }
+    const review = scenarioClientReviewMock();
+    // wrong_status: after the rejected decision, a reload shows the project as approved.
+    if (mockScenario === "wrong_status" && __mockDecisionMade) {
+      return mockDelay({ ...review, status: "approved_locked" });
+    }
+    return mockDelay(review);
+  }
+  return http<ClientReviewResponse>(`/review/${encodeURIComponent(token)}`);
 }
 
 export function postClientDecision(
   token: string,
   body: ClientDecisionRequest,
 ): Promise<ClientDecisionResponse> {
-  if (USE_MOCKS) return mockDelay(postClientDecisionMock);
-  return http<ClientDecisionResponse>(`/review/${token}/decision`, {
+  if (USE_MOCKS) return mockClientDecision(body);
+  return http<ClientDecisionResponse>(`/review/${encodeURIComponent(token)}/decision`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+function mockClientDecision(
+  body: ClientDecisionRequest,
+): Promise<ClientDecisionResponse> {
+  if (mockScenario === "invalid_token") {
+    return mockReject(mockScenarioError("invalid_token", 404));
+  }
+  if (mockScenario === "approved" || mockScenario === "wrong_status") {
+    __mockDecisionMade = true;
+    return mockReject(mockScenarioError("wrong_status", 409));
+  }
+  if (body.decision === "changes_requested") {
+    if (!body.comment?.trim()) {
+      return mockReject(
+        new ApiError("invalid_input", 400, "A comment is required when requesting changes."),
+      );
+    }
+    return mockDelay<ClientDecisionResponse>({ status: "changes_requested" });
+  }
+  const review = scenarioClientReviewMock();
+  return mockDelay<ClientDecisionResponse>({
+    status: "approved_locked",
+    approval_record: {
+      version: review.version,
+      requirements_hash: `sha256:mock${review.version}c4e1a9b7d2f05e3a`,
+      approved_at: new Date().toISOString(),
+      approver_name: body.approver_name.trim(),
+      approver_email: body.approver_email.trim(),
+    },
   });
 }
 

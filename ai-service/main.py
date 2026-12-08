@@ -16,6 +16,24 @@ from projects.router import router as projects_router
 from projects.storage import ProjectStore
 
 log = logging.getLogger("app")
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def _load_env_file(path: Path = ENV_FILE) -> None:
+    """Load KEY=value lines from the repo-root .env. Real environment variables win; blank values are skipped."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and value and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_env_file()
 DEFAULT_FRONTEND_ORIGIN = "http://localhost:5173"
 # Our own loggers. They log metadata only (timings, counts, ids), never document text or keys.
 APP_LOGGERS = ("app", "intake", "llm", "summarizer", "projects")

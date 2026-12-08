@@ -43,6 +43,10 @@ export interface Requirement {
   verification_method: VerificationMethod;
   status: RequirementStatus;
   version: number;
+  // FRONTEND ADDITION (not yet in the backend schema): the section the requirement
+  // belongs to, e.g. "User", "Restaurant owner", "Performance". Used only for grouping.
+  // When missing, the UI groups by `type` instead.
+  section_label?: string;
 }
 
 // ---- Schema 2 ----
@@ -209,6 +213,8 @@ export interface ClientRequirement {
   clarifying_questions: string[];
   assumptions: string[];
   version: number;
+  // FRONTEND ADDITION, same field as Requirement.section_label (copied through unchanged).
+  section_label?: string;
 }
 
 export interface ClientReviewResponse {
