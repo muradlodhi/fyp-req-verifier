@@ -135,7 +135,7 @@ export interface CreateProjectResponse {
 }
 
 export interface ProjectProgress {
-  stage: "extracting" | "rechecking" | "summarizing";
+  stage: "queued" | "extracting" | "rechecking" | "summarizing";
   done: number;
   total: number;
 }
@@ -150,6 +150,20 @@ export interface ProjectDetail {
   created_at: string;
   warnings: string[];
   progress?: ProjectProgress | null; // only while status is "processing"
+}
+
+export interface ProjectSummary {
+  project_id: string;
+  name: string;
+  status: ProjectStatus;
+  current_version: number;
+  source_type: SourceType;
+  created_at: string;
+  requirement_count: number;
+}
+
+export interface ProjectListResponse {
+  projects: ProjectSummary[];
 }
 
 export interface RequirementList {

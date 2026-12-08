@@ -22,7 +22,9 @@ from schemas import (
     CreateProjectResponse,
     NormalizedDoc,
     ProjectDetail,
+    ProjectListResponse,
     ProjectProgress,
+    ProjectSummary,
     ProjectRequirementsResponse,
     Requirement,
     ReviewRequest,
@@ -67,6 +69,12 @@ def _set_progress(project_id: str, stage: str, done: int, total: int) -> None:
         _progress[project_id] = ProjectProgress(stage=stage, done=done, total=total)  # type: ignore[arg-type]
 
 
+# One extraction at a time: every document shares the same LLM rate limit (tokens per
+# minute), so running several at once makes all of them hit HTTP 429 and fail.
+# Later uploads wait in the "queued" stage until the running one finishes.
+_extraction_lock = threading.Lock()
+
+
 def _summarize_in_background(
     store: ProjectStore, project_id: str, doc: NormalizedDoc
 ) -> None:
@@ -77,9 +85,12 @@ def _summarize_in_background(
             log.info("Summarizer result reused from cache for project=%s", project_id)
             store.add_warning(project_id, CACHE_HIT_WARNING)
         else:
-            req_list = summarizer_node(
-                doc, progress=lambda stage, done, total: _set_progress(project_id, stage, done, total)
-            )
+            _set_progress(project_id, "queued", 0, 0)
+            with _extraction_lock:
+                _set_progress(project_id, "extracting", 0, 0)
+                req_list = summarizer_node(
+                    doc, progress=lambda stage, done, total: _set_progress(project_id, stage, done, total)
+                )
             if key:
                 store.save_cached_summary(key, req_list)
         store.complete_processing(project_id, req_list)
@@ -175,6 +186,28 @@ def create_project(
         name=_project_name_from_filename(doc.filename),
         doc=doc,
     )
+    background_tasks.add_task(_summarize_in_background, store, project_id, doc)
+    return CreateProjectResponse(project_id=project_id, status="processing")
+
+
+@router.get("/projects", response_model=ProjectListResponse)
+def list_projects(store: ProjectStore = Depends(get_store)) -> ProjectListResponse:
+    return ProjectListResponse(projects=[ProjectSummary(**p) for p in store.list_projects()])
+
+
+@router.post("/projects/{project_id}/retry", response_model=CreateProjectResponse, status_code=202)
+def retry_project(
+    project_id: str,
+    background_tasks: BackgroundTasks,
+    store: ProjectStore = Depends(get_store),
+) -> CreateProjectResponse | JSONResponse:
+    """Run requirement extraction again for a failed project, from its stored document."""
+    try:
+        doc = store.restart_processing(project_id)
+    except ProjectNotFoundError:
+        return error_response(404, "not_found", "Project not found.")
+    except WrongStatusError:
+        return error_response(409, "wrong_status", "Only a failed extraction can be retried.")
     background_tasks.add_task(_summarize_in_background, store, project_id, doc)
     return CreateProjectResponse(project_id=project_id, status="processing")
 

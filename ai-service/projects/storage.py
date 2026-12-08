@@ -227,6 +227,81 @@ class ProjectStore:
                 ("failed", json.dumps(warnings), project_id),
             )
 
+    def fail_interrupted(self) -> int:
+        """Mark projects left in "processing" by a previous server run as failed.
+
+        Extraction runs as an in-process background task, so a restart kills it and the
+        project would otherwise say "processing" forever. As "failed" it can be retried.
+        Returns how many projects were changed.
+        """
+        message = (
+            "Requirement extraction failed: it was interrupted because the server restarted."
+        )
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT project_id, warnings_json FROM projects WHERE status = 'processing'"
+            ).fetchall()
+            for row in rows:
+                warnings = json.loads(row["warnings_json"])
+                warnings.append(message)
+                conn.execute(
+                    "UPDATE projects SET status = 'failed', warnings_json = ? WHERE project_id = ?",
+                    (json.dumps(warnings), row["project_id"]),
+                )
+        return len(rows)
+
+    def restart_processing(self, project_id: str) -> NormalizedDoc:
+        """Move a failed project back to "processing" and return its stored document.
+
+        Earlier failure messages are dropped so the page shows only the new outcome.
+        """
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT status, warnings_json, normalized_doc_json FROM projects WHERE project_id = ?",
+                (project_id,),
+            ).fetchone()
+            if row is None:
+                raise ProjectNotFoundError("Project not found.")
+            ensure_transition(row["status"], "processing")
+            warnings = [
+                w
+                for w in json.loads(row["warnings_json"])
+                if not w.startswith("Requirement extraction failed")
+            ]
+            conn.execute(
+                "UPDATE projects SET status = ?, warnings_json = ? WHERE project_id = ?",
+                ("processing", json.dumps(warnings), project_id),
+            )
+            return NormalizedDoc.model_validate_json(row["normalized_doc_json"])
+
+    def list_projects(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Newest first, with the requirement count of each project's current version."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.project_id, p.name, p.status, p.current_version, p.source_type,
+                       p.created_at, v.requirements_json
+                FROM projects p
+                LEFT JOIN versions v
+                  ON v.project_id = p.project_id AND v.version = p.current_version
+                ORDER BY p.created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "project_id": r["project_id"],
+                "name": r["name"],
+                "status": r["status"],
+                "current_version": int(r["current_version"]),
+                "source_type": r["source_type"],
+                "created_at": datetime.fromisoformat(r["created_at"]),
+                "requirement_count": len(json.loads(r["requirements_json"])) if r["requirements_json"] else 0,
+            }
+            for r in rows
+        ]
+
     def get_project(self, project_id: str) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             row = conn.execute(

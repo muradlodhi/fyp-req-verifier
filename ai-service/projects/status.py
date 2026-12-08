@@ -8,7 +8,7 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "changes_requested": {"ready_for_review"},
     "approved_locked": {"superseded"},
     "superseded": set(),
-    "failed": set(),
+    "failed": {"processing"},  # retry after a failed extraction
 }
 
 

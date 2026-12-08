@@ -62,7 +62,7 @@ function RequirementRowImpl({
   if (expanded) classes.push("req-row--open");
   if (changed) classes.push("req-row--changed");
   return (
-    <li className={classes.join(" ")} id={domId}>
+    <li className={classes.join(" ")} id={domId} data-req-id={id}>
       <button
         type="button"
         className="req-row__head"

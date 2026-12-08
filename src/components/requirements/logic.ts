@@ -32,7 +32,7 @@ export const TYPE_LABEL: Record<RequirementType, string> = {
 };
 
 /** Visual tone of a chip. The chip always carries text too, so colour is never the only signal. */
-export type Tone = "neutral" | "ok" | "warn" | "muted" | "info";
+export type Tone = "neutral" | "ok" | "warn" | "muted" | "info" | "err";
 
 export const STATUS_TONE: Record<RequirementStatus, Tone> = {
   draft: "neutral",
