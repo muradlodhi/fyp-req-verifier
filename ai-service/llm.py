@@ -16,8 +16,11 @@ from pydantic import BaseModel, ValidationError
 log = logging.getLogger("llm")
 
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_TIMEOUT_SECONDS = 60.0
+MAX_TIMEOUT_RETRIES = 2  # a timed-out request is sent again this many times before giving up
 MAX_RATE_LIMIT_RETRIES = 6  # waits 1+2+4+8+16+32 s: enough to outlast a per-minute token limit
+OUTPUT_TOKEN_ALLOWANCE = 2000  # expected reply size when estimating a request's token cost
+CHARS_PER_TOKEN = 3.5
 MAX_RETRY_AFTER_SECONDS = 60.0
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 _PROMPT_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -34,6 +37,77 @@ _RATE_LIMIT_HEADERS = (
 # threads wait too instead of all hitting the limit again at the same moment.
 _gate_lock = threading.Lock()
 _pause_until = 0.0
+
+
+class _TokenBudget:
+    """Client-side tokens-per-minute limiter, shared by all threads.
+
+    Free plans limit tokens per minute (Groq: 8,000 on the free tier). Sending more
+    only produces HTTP 429 errors and long retry waits. The limit is learned from the
+    provider's x-ratelimit-limit-tokens header on the first 429 (or LLM_TOKENS_PER_MINUTE).
+    From then on each request waits until its estimated cost fits in the last 60 seconds'
+    budget, so requests flow at the allowed rate instead of failing.
+    """
+
+    WINDOW = 60.0
+    MAX_WAITS = 30  # safety net: never loop forever
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._limit: int | None = None
+        self._events: list[list[float]] = []  # [timestamp, tokens]
+
+    @property
+    def limit(self) -> int | None:
+        env = os.getenv("LLM_TOKENS_PER_MINUTE", "").strip()
+        if env.isdigit() and int(env) > 0:
+            return int(env)
+        return self._limit
+
+    def learn_limit(self, tokens_per_minute: int) -> None:
+        if tokens_per_minute > 0:
+            with self._lock:
+                self._limit = tokens_per_minute if self._limit is None else min(self._limit, tokens_per_minute)
+
+    def _used(self, now: float) -> float:
+        self._events = [e for e in self._events if now - e[0] < self.WINDOW]
+        return sum(e[1] for e in self._events)
+
+    def acquire(self, estimate: int) -> tuple[list[float] | None, float]:
+        """Wait until `estimate` tokens fit; returns (reservation, seconds waited)."""
+        waited = 0.0
+        for _ in range(self.MAX_WAITS):
+            limit = self.limit
+            with self._lock:
+                now = time.monotonic()
+                if not limit:
+                    return None, waited
+                used = self._used(now)
+                if used + estimate <= limit or not self._events:
+                    event = [now, float(estimate)]
+                    self._events.append(event)
+                    return event, waited
+                # Wait until enough of the oldest usage leaves the window.
+                need = used + estimate - limit
+                freed, wake = 0.0, self._events[-1][0] + self.WINDOW
+                for t, tok in self._events:
+                    freed += tok
+                    if freed >= need:
+                        wake = t + self.WINDOW
+                        break
+                delay = min(max(wake - now, 0.5), self.WINDOW)
+            time.sleep(delay)
+            waited += delay
+        return None, waited
+
+    def settle(self, event: list[float] | None, actual_tokens: float) -> None:
+        """Replace the estimate with what the request really used (0 if it was refused)."""
+        if event is not None:
+            with self._lock:
+                event[1] = float(actual_tokens)
+
+
+_budget = _TokenBudget()
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -165,11 +239,16 @@ def _call_with_backoff(
         extra["reasoning_effort"] = effort
     started = time.monotonic()
     waited = 0.0
-    for rl_attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+    estimate = int(sum(len(m["content"]) for m in messages) / CHARS_PER_TOKEN) + OUTPUT_TOKEN_ALLOWANCE
+    rl_attempt = 0
+    timeout_attempt = 0
+    while True:
         if rl_attempt == 0:
             t0 = time.monotonic()
             _wait_for_shared_pause()
             waited += time.monotonic() - t0
+        reservation, budget_wait = _budget.acquire(estimate)
+        waited += budget_wait
         try:
             response = client.chat.completions.create(
                 model=model,
@@ -179,6 +258,8 @@ def _call_with_backoff(
                 **extra,
             )
             usage = getattr(response, "usage", None)
+            total = getattr(usage, "total_tokens", None)
+            _budget.settle(reservation, total if isinstance(total, (int, float)) else estimate)
             log.info(
                 "LLM call prompt=%s took %.1fs (rate-limit wait %.1fs, tokens in=%s out=%s)",
                 prompt_name,
@@ -190,13 +271,19 @@ def _call_with_backoff(
             return response
         except Exception as exc:
             if _is_rate_limit_error(exc):
+                _budget.settle(reservation, 0)  # refused: it used none of the budget
+                headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+                limit = str(headers.get("x-ratelimit-limit-tokens", "")).strip()
+                if limit.isdigit():
+                    _budget.learn_limit(int(limit))
                 if rl_attempt < MAX_RATE_LIMIT_RETRIES:
                     delay = _retry_after_seconds(exc) or float(2**rl_attempt)
+                    rl_attempt += 1
                     log.warning(
                         "LLM rate-limited (HTTP 429) for prompt=%s; retrying in %.1fs (%d/%d) %s",
                         prompt_name,
                         delay,
-                        rl_attempt + 1,
+                        rl_attempt,
                         MAX_RATE_LIMIT_RETRIES,
                         _rate_limit_info(exc),
                     )
@@ -207,6 +294,16 @@ def _call_with_backoff(
                 raise LLMOutputError(
                     f"LLM rate limit (HTTP 429) exceeded after {MAX_RATE_LIMIT_RETRIES} retries"
                 ) from exc
+            if isinstance(exc, (APITimeoutError, TimeoutError)) and timeout_attempt < MAX_TIMEOUT_RETRIES:
+                timeout_attempt += 1
+                log.warning(
+                    "LLM request timed out after %ss for prompt=%s; sending again (%d/%d)",
+                    timeout,
+                    prompt_name,
+                    timeout_attempt,
+                    MAX_TIMEOUT_RETRIES,
+                )
+                continue
             status = getattr(exc, "status_code", None)
             code = getattr(exc, "code", None)
             if isinstance(exc, APIStatusError) and status == 413:
@@ -224,7 +321,6 @@ def _call_with_backoff(
                     f"LLM API request failed: {type(exc).__name__}" + (f" ({detail})" if detail else "")
                 ) from exc
             raise
-    raise LLMOutputError("LLM request failed after rate-limit retries")
 
 
 def run_llm(

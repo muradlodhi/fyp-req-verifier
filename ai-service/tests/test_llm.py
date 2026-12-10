@@ -43,6 +43,8 @@ class FakeClient:
 def _no_shared_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     # The rate-limit pause is shared module state; one test's 429 must not delay the next.
     monkeypatch.setattr(llm, "_pause_until", 0.0)
+    monkeypatch.setattr(llm, "_budget", llm._TokenBudget())
+    monkeypatch.delenv("LLM_TOKENS_PER_MINUTE", raising=False)
 
 
 @pytest.fixture
@@ -156,9 +158,58 @@ def test_run_llm_handles_rate_limit_with_backoff(llm_env, monkeypatch: pytest.Mo
 
 def test_run_llm_timeout_raises_llm_output_error(llm_env) -> None:
     req = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
-    client = FakeClient([APITimeoutError(request=req)])
+    # Every attempt times out: the first try plus MAX_TIMEOUT_RETRIES more, then a clear error.
+    client = FakeClient([APITimeoutError(request=req)] * (llm.MAX_TIMEOUT_RETRIES + 1))
     with pytest.raises(llm.LLMOutputError, match="timed out"):
         llm.run_llm("summarizer_v1", {"raw_text": "hello"}, RequirementList, client=client)
+    assert len(client.completions.calls) == llm.MAX_TIMEOUT_RETRIES + 1
+
+
+def test_run_llm_retries_a_timed_out_request(llm_env) -> None:
+    req = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+    client = FakeClient([APITimeoutError(request=req), _valid_payload()])
+    result = llm.run_llm("summarizer_v1", {"raw_text": "hello"}, RequirementList, client=client)
+    assert len(result.requirements) == 1
+    assert len(client.completions.calls) == 2
+
+
+def test_token_budget_waits_instead_of_overrunning_the_per_minute_limit(monkeypatch) -> None:
+    clock = {"t": 0.0}
+    sleeps: list[float] = []
+
+    def fake_sleep(s: float) -> None:
+        sleeps.append(s)
+        clock["t"] += s
+
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(llm.time, "sleep", fake_sleep)
+    budget = llm._TokenBudget()
+    assert budget.acquire(5000) == (None, 0.0)  # no limit known yet: no waiting
+
+    budget.learn_limit(8000)
+    first, waited = budget.acquire(5000)
+    assert waited == 0.0
+    clock["t"] = 10.0
+    second, waited = budget.acquire(5000)  # 5000 + 5000 > 8000: wait until the first leaves the window
+    assert waited == pytest.approx(50.0)
+    assert clock["t"] == pytest.approx(60.0)
+
+    budget.settle(second, 1000)  # it really used only 1000 tokens
+    third, waited = budget.acquire(5000)  # 1000 + 5000 fits
+    assert waited == 0.0
+
+
+def test_429_teaches_the_budget_its_limit(llm_env, monkeypatch) -> None:
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    headers = {"retry-after": "1", "x-ratelimit-limit-tokens": "8000"}
+    client = FakeClient([_status_error(429, headers=headers), _valid_payload()])
+    llm.run_llm("summarizer_v1", {"raw_text": "hello"}, RequirementList, client=client)
+    assert llm._budget.limit == 8000
+
+
+def test_env_sets_the_token_limit(monkeypatch) -> None:
+    monkeypatch.setenv("LLM_TOKENS_PER_MINUTE", "12000")
+    assert llm._TokenBudget().limit == 12000
 
 
 def test_run_llm_never_logs_api_key_or_document_text(llm_env, caplog: pytest.LogCaptureFixture) -> None:
