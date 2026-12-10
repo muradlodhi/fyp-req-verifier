@@ -553,3 +553,74 @@ def _stored_doc_json(app, project_id: str) -> str:
         return conn.execute(
             "SELECT normalized_doc_json FROM projects WHERE project_id = ?", (project_id,)
         ).fetchone()[0]
+
+
+# --------------------------------------------------------------------------
+# Project list and retry
+# --------------------------------------------------------------------------
+def test_list_projects_newest_first_with_requirement_counts(client: TestClient) -> None:
+    assert client.get("/projects").json() == {"projects": []}
+    first = _upload_sample(client, name="first.txt").json()["project_id"]
+    second = _upload_sample(client, content=b"Admins must export reports as CSV.\n", name="second.txt").json()[
+        "project_id"
+    ]
+    rows = client.get("/projects").json()["projects"]
+    assert [r["project_id"] for r in rows] == [second, first]
+    assert rows[0]["name"] == "second"
+    assert rows[0]["status"] == "ready_for_review"
+    assert rows[0]["requirement_count"] == 2
+    assert set(rows[0]) == {
+        "project_id", "name", "status", "current_version", "source_type", "created_at", "requirement_count",
+    }
+
+
+def test_retry_failed_project_runs_extraction_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    outcomes = [LLMOutputError("LLM rate limit (HTTP 429) exceeded after 6 retries")]
+
+    def flaky(doc: NormalizedDoc, progress=None) -> RequirementList:
+        if outcomes:
+            raise outcomes.pop()
+        return _fake_summary(doc)
+
+    monkeypatch.setattr(projects_router, "summarizer_node", flaky)
+    c = TestClient(create_app(db_path=tmp_path / "retry.sqlite"))
+    project_id = _upload_sample(c).json()["project_id"]
+    assert c.get(f"/projects/{project_id}").json()["status"] == "failed"
+    assert c.get("/projects").json()["projects"][0]["requirement_count"] == 0
+
+    r = c.post(f"/projects/{project_id}/retry")
+    assert r.status_code == 202
+    assert r.json() == {"project_id": project_id, "status": "processing"}
+
+    proj = c.get(f"/projects/{project_id}").json()
+    assert proj["status"] == "ready_for_review"
+    assert not any(w.startswith("Requirement extraction failed") for w in proj["warnings"])
+    assert len(c.get(f"/projects/{project_id}/requirements").json()["requirements"]) == 2
+
+
+def test_retry_only_allowed_for_failed_projects(client: TestClient) -> None:
+    project_id = _upload_sample(client).json()["project_id"]
+    r = client.post(f"/projects/{project_id}/retry")
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "wrong_status"
+    assert client.post("/projects/proj_missing/retry").status_code == 404
+
+
+def test_startup_marks_interrupted_extractions_failed_so_they_can_be_retried(tmp_path: Path, monkeypatch) -> None:
+    db = tmp_path / "restart.sqlite"
+    store = projects_router.ProjectStore(db_path=db)
+    c0 = TestClient(create_app(db_path=db))
+    monkeypatch.setattr(projects_router, "summarizer_node", _fake_summary)
+    # Simulate a project whose background task died with the old server.
+    from intake.intake import ingest
+
+    doc = ingest(b"Users must log in.\n", "brief.txt", "client_brief", "murad")
+    store.create_project(project_id="proj_stuck", name="brief", doc=doc)
+    assert c0.get("/projects/proj_stuck").json()["status"] == "processing"
+
+    c = TestClient(create_app(db_path=db))  # "restart"
+    proj = c.get("/projects/proj_stuck").json()
+    assert proj["status"] == "failed"
+    assert any("server restarted" in w for w in proj["warnings"])
+    assert c.post("/projects/proj_stuck/retry").status_code == 202
+    assert c.get("/projects/proj_stuck").json()["status"] == "ready_for_review"

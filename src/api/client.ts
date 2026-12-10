@@ -8,6 +8,7 @@ import type {
   FreelancerDecision,
   IntakeResponse,
   ProjectDetail,
+  ProjectListResponse,
   ProjectRequirementsResponse,
   ReviewRequest,
   ReviewResponse,
@@ -182,6 +183,33 @@ export function createProject(
 export function getProject(projectId: string): Promise<ProjectDetail> {
   if (USE_MOCKS) return mockDelay(scenarioProjectMock());
   return http<ProjectDetail>(`/projects/${projectId}`);
+}
+
+export function listProjects(): Promise<ProjectListResponse> {
+  if (USE_MOCKS) {
+    const p = scenarioProjectMock();
+    const reqs = p.status === "processing" || p.status === "failed" ? null : scenarioRequirementsMock();
+    return mockDelay({
+      projects: [
+        {
+          project_id: p.project_id,
+          name: p.name,
+          status: p.status,
+          current_version: p.current_version,
+          source_type: p.source_type,
+          created_at: p.created_at,
+          requirement_count: reqs?.requirements.length ?? 0,
+        },
+      ],
+    });
+  }
+  return http<ProjectListResponse>("/projects");
+}
+
+/** Run requirement extraction again for a failed project (uses the stored document). */
+export function retryProject(projectId: string): Promise<CreateProjectResponse> {
+  if (USE_MOCKS) return mockDelay<CreateProjectResponse>({ project_id: projectId, status: "processing" });
+  return http<CreateProjectResponse>(`/projects/${projectId}/retry`, { method: "POST" });
 }
 
 export function getRequirements(

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, getProject, getRequirements, postReview, sendToClient } from "../api/client";
+import { getProject, getRequirements, postReview, sendToClient } from "../api/client";
+import { ErrorPanel } from "../components/ErrorPanel";
+import { useToast } from "../components/Toast";
+import { friendlyError, type FriendlyError } from "../lib/errors";
+import { relativeTime } from "../lib/status";
 import type {
   FreelancerDecision,
   ProjectDetail,
@@ -86,16 +90,63 @@ function needsAttention(req: Requirement, d: Draft, accepted: boolean): boolean 
   return d.status === "needs_clarification" || req.ambiguities.length > 0 || hasUnansweredQuestion(req, d);
 }
 
+// ---- Local autosave: unsaved edits survive a reload or a closed tab ----
+// Kept in this browser only (a server save creates a new version each time).
+interface StoredDraft {
+  savedAt: string;
+  drafts: Record<string, Draft>;
+  accepted: string[];
+}
+const draftKey = (projectId: string, version: number) => `rv-draft:${projectId}:v${version}`;
+
+function readStoredDraft(key: string): StoredDraft | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as StoredDraft) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearStoredDraft(key: string | null) {
+  if (!key) return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+/** True when the key press comes from a text field (shortcuts must not fire there). */
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["J / K", "Next / previous requirement"],
+  ["Enter", "Open or close the selected requirement"],
+  ["A", "Accept (mark clear)"],
+  ["D", "Defer"],
+  ["/", "Search"],
+  ["Esc", "Close the open requirement"],
+  ["?", "Show or hide these shortcuts"],
+];
+
 export default function FreelancerReview() {
   const { id = "" } = useParams();
+  const toast = useToast();
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [data, setData] = useState<ProjectRequirementsResponse | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<FriendlyError | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<SendResponse | null>(null);
+  const [showKeys, setShowKeys] = useState(false);
+  const restoredKey = useRef<string | null>(null);
 
   // List controls
   const [chip, setChip] = useState<ChipKey>("attention");
@@ -106,10 +157,9 @@ export default function FreelancerReview() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Bulk "accepted" marks. Kept in this tab only: the API has no field for it.
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(() => new Set());
-  const [confirmBulk, setConfirmBulk] = useState(false);
   const initialised = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (restore = false) => {
     const p = await getProject(id);
     setProject(p);
     if (p.status === "processing" || p.status === "failed") {
@@ -118,14 +168,43 @@ export default function FreelancerReview() {
     }
     const r = await getRequirements(id);
     setData(r);
-    setDrafts(Object.fromEntries(r.requirements.map((q) => [q.id, draftOf(q)])));
-  }, [id]);
+    const fresh = Object.fromEntries(r.requirements.map((q) => [q.id, draftOf(q)]));
+    // Bring back edits autosaved in this browser for the same version.
+    const key = draftKey(id, r.version);
+    const stored = restore && EDITABLE.has(p.status) ? readStoredDraft(key) : null;
+    if (stored) {
+      const known = Object.fromEntries(
+        Object.entries(stored.drafts).filter(([reqId]) => reqId in fresh),
+      ) as Record<string, Draft>;
+      setDrafts({ ...fresh, ...known });
+      setAccepted(new Set(stored.accepted.filter((reqId) => reqId in fresh)));
+      restoredKey.current = key;
+      toast(`Restored unsaved changes from ${relativeTime(stored.savedAt)}.`, {
+        tone: "info",
+        duration: 8000,
+        action: {
+          label: "Discard",
+          onClick: () => {
+            clearStoredDraft(key);
+            setDrafts(fresh);
+            setAccepted(new Set());
+          },
+        },
+      });
+    } else {
+      setDrafts(fresh);
+    }
+  }, [id, toast]);
 
   useEffect(() => {
-    load()
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Could not load the project."))
+    load(true)
+      .catch((err) => setLoadError(friendlyError(err, "Could not load the project.")))
       .finally(() => setLoading(false));
   }, [load]);
+
+  useEffect(() => {
+    document.title = `Review · ${project?.name ?? "project"} · Requirement Verification Tool`;
+  }, [project?.name]);
 
   const editable = !!project && EDITABLE.has(project.status) && !sent;
   const reqs = useMemo(() => data?.requirements ?? [], [data]);
@@ -179,6 +258,26 @@ export default function FreelancerReview() {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [editedIds.length]);
+
+  // Autosave edits to this browser (debounced). Nothing to keep -> remove the copy.
+  const storageKey = data ? draftKey(id, data.version) : null;
+  useEffect(() => {
+    if (!storageKey || !editable) return;
+    const t = setTimeout(() => {
+      try {
+        if (editedIds.length === 0 && accepted.size === 0) {
+          localStorage.removeItem(storageKey);
+          return;
+        }
+        const changed = Object.fromEntries(editedIds.map((reqId) => [reqId, drafts[reqId]]));
+        const payload: StoredDraft = { savedAt: new Date().toISOString(), drafts: changed, accepted: [...accepted] };
+        localStorage.setItem(storageKey, JSON.stringify(payload));
+      } catch {
+        // storage full or blocked: the beforeunload warning still protects the edits
+      }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [storageKey, editable, editedIds, drafts, accepted]);
 
   const visible = useMemo(
     () =>
@@ -244,11 +343,114 @@ export default function FreelancerReview() {
     update(req.id, { answers, status });
   }
 
+  // Act first, offer Undo after (no confirmation box in the way).
   function applyBulkAccept() {
-    setAccepted((prev) => new Set([...prev, ...bulkTargets]));
-    setConfirmBulk(false);
-    setNotice(`${plural(bulkTargets.length, "requirement", "requirements")} marked as accepted.`);
+    const targets = bulkTargets;
+    if (targets.length === 0) return;
+    const before = accepted;
+    setAccepted((prev) => new Set([...prev, ...targets]));
+    toast(`${plural(targets.length, "requirement", "requirements")} marked as accepted.`, {
+      tone: "success",
+      action: { label: "Undo", onClick: () => setAccepted(before) },
+    });
   }
+
+  /** Keyboard "A" / "D": accept or defer one requirement, with Undo. */
+  function quickSet(reqId: string, kind: "accept" | "defer") {
+    const req = reqs.find((r) => r.id === reqId);
+    const d = drafts[reqId];
+    if (!req || !d) return;
+    const prevDraft = d;
+    const wasAccepted = accepted.has(reqId);
+    // If the row drops out of the current filter, keep the keyboard on the row that takes its place.
+    const heads = Array.from(document.querySelectorAll<HTMLButtonElement>(".req-row__head"));
+    const at = heads.findIndex((h) => h.closest<HTMLElement>("[data-req-id]")?.dataset.reqId === reqId);
+    requestAnimationFrame(() => {
+      if (document.getElementById(`${rowDomId(reqId)}-head`)) return; // still visible: focus stays
+      const after = document.querySelectorAll<HTMLButtonElement>(".req-row__head");
+      after[Math.min(Math.max(at, 0), after.length - 1)]?.focus();
+    });
+    if (kind === "accept") {
+      update(reqId, { status: "clear" });
+      setAccepted((prev) => new Set([...prev, reqId]));
+    } else {
+      update(reqId, { status: "deferred" });
+    }
+    toast(`${reqId} ${kind === "accept" ? "accepted" : "deferred"}.`, {
+      tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          setDrafts((prev) => ({ ...prev, [reqId]: prevDraft }));
+          setAccepted((prev) => {
+            const next = new Set(prev);
+            if (!wasAccepted) next.delete(reqId);
+            return next;
+          });
+        },
+      },
+    });
+  }
+
+  // ---- Keyboard shortcuts ----
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandler.current = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) {
+      if (e.key === "Escape" && isTyping(e.target)) (e.target as HTMLElement).blur();
+      return;
+    }
+    const heads = Array.from(document.querySelectorAll<HTMLButtonElement>(".req-row__head"));
+    const focusedRow = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-req-id]");
+    const currentId = focusedRow?.dataset.reqId ?? expandedId;
+    const move = (step: number) => {
+      if (heads.length === 0) return;
+      const i = heads.findIndex((h) => h.closest<HTMLElement>("[data-req-id]")?.dataset.reqId === currentId);
+      const next = heads[i < 0 ? 0 : Math.min(heads.length - 1, Math.max(0, i + step))];
+      next.focus();
+      next.scrollIntoView({ block: "nearest" });
+    };
+    switch (e.key) {
+      case "j":
+      case "ArrowDown":
+        if (e.key === "ArrowDown" && !focusedRow) return;
+        e.preventDefault();
+        move(1);
+        break;
+      case "k":
+      case "ArrowUp":
+        if (e.key === "ArrowUp" && !focusedRow) return;
+        e.preventDefault();
+        move(-1);
+        break;
+      case "a":
+      case "d":
+        if (!editable || !currentId) return;
+        e.preventDefault();
+        quickSet(currentId, e.key === "a" ? "accept" : "defer");
+        break;
+      case "/":
+        e.preventDefault();
+        document.getElementById("req-search")?.focus();
+        break;
+      case "Escape":
+        if (showKeys) setShowKeys(false);
+        else if (expandedId) {
+          const domHead = document.getElementById(`${rowDomId(expandedId)}-head`);
+          setExpandedId(null);
+          domHead?.focus();
+        }
+        break;
+      case "?":
+        e.preventDefault();
+        setShowKeys((v) => !v);
+        break;
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   /** Returns an error message, or null when every draft is valid. Opens the first bad row. */
   function validate(): string | null {
@@ -288,10 +490,14 @@ export default function FreelancerReview() {
     return { version: data?.version ?? 0, edits, answers, freelancer_decision: decision };
   }
 
+  function showApiError(err: unknown, fallback: string) {
+    const f = friendlyError(err, fallback);
+    setError(`${f.title}. ${f.detail}`);
+  }
+
   async function save() {
     if (!data) return;
     setError(null);
-    setNotice(null);
     const invalid = validate();
     if (invalid) {
       setError(invalid);
@@ -300,10 +506,11 @@ export default function FreelancerReview() {
     setBusy(true);
     try {
       const res = await postReview(id, buildReview("revise"));
+      clearStoredDraft(storageKey);
       await load();
-      setNotice(`Draft saved (version ${res.version}).`);
+      toast(`Draft saved as version ${res.version}.`, { tone: "success" });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save your changes.");
+      showApiError(err, "Could not save your changes.");
     } finally {
       setBusy(false);
     }
@@ -312,7 +519,6 @@ export default function FreelancerReview() {
   async function saveAndSend() {
     if (!data || !project) return;
     setError(null);
-    setNotice(null);
     const invalid = validate();
     if (invalid) {
       setError(invalid);
@@ -335,10 +541,13 @@ export default function FreelancerReview() {
         await postReview(id, buildReview("ready_to_send"));
       }
       const res = await sendToClient(id);
+      clearStoredDraft(storageKey);
       setSent(res);
       await load();
+      toast(`Sent to the client as version ${res.version}.`, { tone: "success" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not send to the client.");
+      showApiError(err, "Could not send to the client.");
     } finally {
       setBusy(false);
     }
@@ -357,9 +566,54 @@ export default function FreelancerReview() {
     { key: "deferred", label: "Deferred", count: counts.deferred },
   ];
 
+  const reviewed = counts.all - counts.attention;
+  const reviewedPct = counts.all ? Math.round((reviewed / counts.all) * 100) : 0;
+  // Only real blockers disable Send. Open questions are fine: they go to the client.
+  const sendBlocker =
+    emptyTextIds.length > 0
+      ? `${plural(emptyTextIds.length, "requirement has", "requirements have")} empty text`
+      : reqs.length === 0
+        ? "There are no requirements to send"
+        : null;
+
+  async function copyLink(link: string) {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast("Link copied.", { tone: "success" });
+    } catch {
+      toast("Couldn't copy automatically. Select the link and copy it.", { tone: "error" });
+    }
+  }
+
+  if (loading) {
+    return (
+      <main className="review-page" aria-busy="true" aria-label="Loading requirements">
+        <div className="sticky-header">
+          <div className="skeleton skeleton--title" />
+          <div className="skeleton skeleton--line" />
+          <div className="skeleton skeleton--line skeleton--short" />
+        </div>
+        <div className="list-panel">
+          {[0, 1].map((g) => (
+            <div key={g} className="req-group">
+              <div className="req-group__head">
+                <div className="skeleton skeleton--line" style={{ width: "30%" }} />
+              </div>
+              {[0, 1, 2].map((r) => (
+                <div key={r} className="req-row req-row__head">
+                  <div className="skeleton skeleton--line" style={{ width: `${70 - r * 12}%` }} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="review-page review-page--compact">
-      <p className="muted back-link">
+      <p className="back-link">
         <Link to={`/projects/${id}`}>← Project overview</Link>
       </p>
 
@@ -375,7 +629,9 @@ export default function FreelancerReview() {
           data && editable ? (
             <>
               <span className={editedIds.length ? "unsaved unsaved--on" : "unsaved"} role="status">
-                {editedIds.length ? `Unsaved changes (${editedIds.length})` : "All changes saved"}
+                {editedIds.length
+                  ? `${plural(editedIds.length, "unsaved change", "unsaved changes")} · kept in this browser`
+                  : "All changes saved"}
               </span>
               <button
                 type="button"
@@ -385,7 +641,14 @@ export default function FreelancerReview() {
               >
                 Save draft
               </button>
-              <button type="button" className="btn btn-primary btn-small" disabled={busy} onClick={saveAndSend}>
+              <button
+                type="button"
+                className="btn btn-primary btn-small"
+                disabled={busy || !!sendBlocker}
+                title={sendBlocker ?? undefined}
+                aria-describedby={sendBlocker ? "send-blocker" : undefined}
+                onClick={saveAndSend}
+              >
                 {busy ? "Working…" : "Send to client"}
               </button>
             </>
@@ -395,37 +658,93 @@ export default function FreelancerReview() {
         {data && (
           <>
             <ClampedText id="freelancer-summary" text={data.summary} lines={2} className="sticky-header__summary" />
-            <CountChips options={chipOptions} selected={chip} onSelect={setChip} ariaLabel="Filter by state" />
+            {reqs.length > 0 && (
+              <div className="review-progress">
+                <div
+                  className="review-progress__track"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={counts.all}
+                  aria-valuenow={reviewed}
+                  aria-label="Requirements reviewed"
+                >
+                  <div className="review-progress__fill" style={{ width: `${reviewedPct}%` }} />
+                </div>
+                <span className="review-progress__text">
+                  <strong>
+                    {reviewed} of {counts.all}
+                  </strong>{" "}
+                  reviewed
+                  {counts.attention > 0 && editable && (
+                    <span className="muted"> · {counts.attention} still need attention (their questions go to the client)</span>
+                  )}
+                </span>
+              </div>
+            )}
+            {sendBlocker && editable && (
+              <p className="send-blocker" id="send-blocker">
+                Can't send yet: {sendBlocker}.
+              </p>
+            )}
+            <div className="sticky-header__row">
+              <CountChips options={chipOptions} selected={chip} onSelect={setChip} ariaLabel="Filter by state" />
+              <button type="button" className="kbd-hint" onClick={() => setShowKeys((v) => !v)} aria-expanded={showKeys}>
+                <kbd>?</kbd> Shortcuts
+              </button>
+            </div>
           </>
         )}
       </StickyHeader>
 
+      {showKeys && (
+        <div className="shortcuts" role="dialog" aria-label="Keyboard shortcuts">
+          <div className="shortcuts__head">
+            <strong>Keyboard shortcuts</strong>
+            <button type="button" className="toast__close" aria-label="Close" onClick={() => setShowKeys(false)}>
+              ×
+            </button>
+          </div>
+          <dl className="shortcuts__list">
+            {SHORTCUTS.map(([k, v]) => (
+              <div key={k}>
+                <dt>
+                  {k.split(" / ").map((part, i) => (
+                    <span key={part}>
+                      {i > 0 && " / "}
+                      <kbd>{part}</kbd>
+                    </span>
+                  ))}
+                </dt>
+                <dd>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+
+      {loadError && <ErrorPanel error={loadError} onRetry={() => window.location.reload()} />}
       {error && (
         <div role="alert" className="alert alert-error">
           {error}
         </div>
       )}
-      {notice && (
-        <div role="status" className="alert alert-success">
-          {notice}
-        </div>
-      )}
       {clientLink && sent && (
-        <div role="status" className="alert alert-success">
-          Sent to the client as version {sent.version}. Share this link with them:
-          <div className="link-row">
-            <code>{clientLink}</code>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => void navigator.clipboard?.writeText(clientLink)}
-            >
-              Copy
-            </button>
+        <div role="status" className="send-success">
+          <div className="send-success__icon" aria-hidden="true">
+            ✓
+          </div>
+          <div className="send-success__body">
+            <strong>Sent to the client as version {sent.version}</strong>
+            <p className="muted">Share this link with them. They can answer questions and approve without an account.</p>
+            <div className="link-row">
+              <code>{clientLink}</code>
+              <button type="button" className="btn btn-primary btn-small" onClick={() => void copyLink(clientLink)}>
+                Copy link
+              </button>
+            </div>
           </div>
         </div>
       )}
-      {loading && <p className="muted list-message">Loading requirements…</p>}
       {project && (project.status === "processing" || project.status === "failed") && (
         <div className="alert alert-warning">
           Requirements are not ready yet (status: {label(project.status)}).{" "}
@@ -499,30 +818,13 @@ export default function FreelancerReview() {
                 type="button"
                 className="link-button list-actions__bulk"
                 disabled={bulkTargets.length === 0}
-                onClick={() => setConfirmBulk(true)}
+                title="Marks the visible clear items as checked. You can undo this."
+                onClick={applyBulkAccept}
               >
-                Mark all clear items as accepted ({bulkTargets.length})
+                ✓ Accept all clear items ({bulkTargets.length})
               </button>
             )}
           </div>
-
-          {confirmBulk && (
-            <div className="confirm-box" role="alertdialog" aria-labelledby="bulk-confirm-text">
-              <p id="bulk-confirm-text">
-                Mark {plural(bulkTargets.length, "visible clear requirement", "visible clear requirements")} as
-                accepted? They will no longer count as needing attention. This is kept in this tab only and is not
-                saved to the server.
-              </p>
-              <div className="confirm-box__actions">
-                <button type="button" className="btn btn-primary btn-small" onClick={applyBulkAccept}>
-                  Mark as accepted
-                </button>
-                <button type="button" className="btn btn-secondary btn-small" onClick={() => setConfirmBulk(false)}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
 
           {reqs.length === 0 && <p className="list-message">No requirements were extracted from this document.</p>}
           {reqs.length > 0 && visible.length === 0 && (

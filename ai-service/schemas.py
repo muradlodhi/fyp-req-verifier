@@ -219,7 +219,7 @@ class CreateProjectResponse(BaseModel):
 class ProjectProgress(BaseModel):
     """How far requirement extraction has got (only while status is "processing")."""
 
-    stage: Literal["extracting", "rechecking", "summarizing"]
+    stage: Literal["queued", "extracting", "rechecking", "summarizing"]
     done: int = Field(ge=0)
     total: int = Field(ge=0)
 
@@ -234,6 +234,22 @@ class ProjectDetail(BaseModel):
     created_at: datetime
     warnings: list[str] = Field(default_factory=list)
     progress: Optional[ProjectProgress] = None
+
+
+class ProjectSummary(BaseModel):
+    """One row of the project list."""
+
+    project_id: str
+    name: str
+    status: ProjectStatus
+    current_version: int = Field(ge=0)
+    source_type: SourceType
+    created_at: datetime
+    requirement_count: int = Field(ge=0)
+
+
+class ProjectListResponse(BaseModel):
+    projects: list[ProjectSummary]
 
 
 class ProjectRequirementsResponse(RequirementList):

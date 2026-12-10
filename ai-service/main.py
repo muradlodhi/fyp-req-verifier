@@ -63,6 +63,9 @@ def _allowed_origins() -> list[str]:
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="Requirement Verification AI Service")
     app.state.store = ProjectStore(db_path=db_path)
+    interrupted = app.state.store.fail_interrupted()
+    if interrupted:
+        log.warning("Marked %d interrupted extraction(s) as failed; they can be retried.", interrupted)
 
     app.add_middleware(
         CORSMiddleware,
